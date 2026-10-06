@@ -1,0 +1,23 @@
+# Runtime data: SQLite DB and downloaded media. Grows without bound.
+data/
+*.db
+*.db-shm
+*.db-wal
+
+# Build output
+bin/
+
+# VCS and local notes
+.git/
+.gitignore
+.scratch/
+docs/
+README.md
+
+# Container definitions. Excluded so editing compose files does not
+# invalidate the cached COPY layer.
+Dockerfile
+docker-compose*.yaml
+.dockerignore
+
+.DS_Store

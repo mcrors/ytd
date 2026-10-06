@@ -1,14 +1,26 @@
+# E2E harness: the app under test plus a test runner that waits for it.
+#
+# The app runs the `dev` image, the same one `make dev-up` builds, so a bug
+# seen during manual testing reproduces here. yt-dlp is replaced by a stub
+# (e2e/testdata/yt-dlp-stub) so downloads are deterministic and need no
+# network. The stub is mounted rather than baked in, so editing its behaviour
+# does not trigger an image rebuild.
+#
+# YTD_DEV is deliberately unset: the test image mounts no source, so templates
+# must come from the embedded FS.
 services:
   ytd:
     build:
       context: .
-      dockerfile: Dockerfile.dev
+      target: dev
     image: ytd:test
     environment:
       - YTD_MEDIA_DIR=/data/media
       - YTD_DB_PATH=/data/ytdlp.db
+      - YTD_YTDLP_BIN=/usr/local/bin/yt-dlp-stub
     volumes:
       - ytd_test_data:/data
+      - ./e2e/testdata/yt-dlp-stub:/usr/local/bin/yt-dlp-stub:ro
     healthcheck:
       test: ["CMD", "curl", "-sf", "http://localhost:8080/healthz"]
       interval: 2s
@@ -19,7 +31,7 @@ services:
   test:
     build:
       context: .
-      dockerfile: Dockerfile.e2e
+      target: e2e
     environment:
       - YTD_BASE_URL=http://ytd:8080
     depends_on:

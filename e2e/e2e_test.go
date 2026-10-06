@@ -5,114 +5,124 @@ package e2e
 import (
 	"encoding/json"
 	"net/http"
-	"os"
+	"net/url"
 	"strings"
 	"testing"
+	"time"
 )
 
-func baseURL() string {
-	if u := os.Getenv("YTD_BASE_URL"); u != "" {
-		return u
-	}
-	return "http://localhost:8080"
-}
-
 func TestHealthz(t *testing.T) {
-	resp, err := http.Get(baseURL() + "/healthz")
-	if err != nil {
-		t.Fatalf("GET /healthz: %v", err)
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("status: got %d, want 200", resp.StatusCode)
+	code, body := get(t, "/healthz")
+	if code != http.StatusOK {
+		t.Fatalf("status: got %d, want 200", code)
 	}
 
-	var body map[string]string
-	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
-		t.Fatalf("decoding body: %v", err)
+	var payload map[string]string
+	if err := json.Unmarshal([]byte(body), &payload); err != nil {
+		t.Fatalf("decoding body %q: %v", body, err)
 	}
-	if body["status"] != "ok" {
-		t.Errorf("status: got %q, want \"ok\"", body["status"])
+	if payload["status"] != "ok" {
+		t.Errorf("status: got %q, want \"ok\"", payload["status"])
 	}
 }
 
-func TestReadyz_DegradedWithoutYtDlp(t *testing.T) {
-	resp, err := http.Get(baseURL() + "/readyz")
-	if err != nil {
-		t.Fatalf("GET /readyz: %v", err)
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusServiceUnavailable {
-		t.Fatalf("status: got %d, want 503", resp.StatusCode)
+// The yt-dlp check probes YTD_YTDLP_BIN, which the test compose file points at
+// the stub. The stub answers --version, so readiness must be green.
+func TestReadyz(t *testing.T) {
+	code, body := get(t, "/readyz")
+	if code != http.StatusOK {
+		t.Fatalf("status: got %d, want 200\nbody: %s", code, body)
 	}
 
-	var body struct {
+	var payload struct {
 		Status string            `json:"status"`
 		Checks map[string]string `json:"checks"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
-		t.Fatalf("decoding body: %v", err)
+	if err := json.Unmarshal([]byte(body), &payload); err != nil {
+		t.Fatalf("decoding body %q: %v", body, err)
 	}
-	if body.Status != "degraded" {
-		t.Errorf("status: got %q, want \"degraded\"", body.Status)
+	if payload.Status != "ok" {
+		t.Errorf("status: got %q, want \"ok\"", payload.Status)
 	}
-	if body.Checks["baseDir"] != "ok" {
-		t.Errorf("baseDir check: got %q, want \"ok\"", body.Checks["baseDir"])
-	}
-	if body.Checks["db"] != "ok" {
-		t.Errorf("db check: got %q, want \"ok\"", body.Checks["db"])
-	}
-}
-
-func TestGetDirectories(t *testing.T) {
-	resp, err := http.Get(baseURL() + "/api/directories")
-	if err != nil {
-		t.Fatalf("GET /api/directories: %v", err)
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("status: got %d, want 200", resp.StatusCode)
-	}
-
-	var body struct {
-		Directories []string `json:"directories"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
-		t.Fatalf("decoding body: %v", err)
+	for _, check := range []string{"baseDir", "db", "yt-dlp"} {
+		if got := payload.Checks[check]; got != "ok" {
+			t.Errorf("%s check: got %q, want \"ok\"", check, got)
+		}
 	}
 }
 
-func TestCreateDirectory(t *testing.T) {
-	resp, err := http.Post(
-		baseURL()+"/api/directory",
-		"application/json",
-		strings.NewReader(`{"dir":"history/mary-beard"}`),
-	)
-	if err != nil {
-		t.Fatalf("POST /api/directory: %v", err)
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusCreated {
-		t.Fatalf("status: got %d, want 201", resp.StatusCode)
+func TestSubmitDownload_RequiresURL(t *testing.T) {
+	code, _ := postForm(t, "/downloads", url.Values{"format": {"best"}})
+	if code != http.StatusBadRequest {
+		t.Fatalf("status: got %d, want 400", code)
 	}
 }
 
-func TestCreateDirectory_TraversalRejected(t *testing.T) {
-	resp, err := http.Post(
-		baseURL()+"/api/directory",
-		"application/json",
-		strings.NewReader(`{"dir":"../../etc/passwd"}`),
-	)
-	if err != nil {
-		t.Fatalf("POST /api/directory: %v", err)
+// The title is fetched synchronously on submit, so it must already be in the
+// first fragment the browser receives.
+func TestSubmitDownload_ReturnsRowWithTitle(t *testing.T) {
+	id := submitDownload(t, urlOK, "best")
+	_, body := get(t, "/downloads/"+id+"/status")
+	if !strings.Contains(body, stubTitle) {
+		t.Errorf("fragment does not contain the fetched title %q\nbody: %s", stubTitle, body)
 	}
-	defer resp.Body.Close()
+}
 
-	if resp.StatusCode != http.StatusBadRequest {
-		t.Fatalf("status: got %d, want 400", resp.StatusCode)
+func TestDownload_Completes(t *testing.T) {
+	id := submitDownload(t, urlOK, "best")
+	body := awaitStatus(t, id, "completed", 30*time.Second)
+
+	// A completed row stops polling and drops the cancel button.
+	if strings.Contains(body, "hx-trigger") {
+		t.Errorf("completed row still polls\nbody: %s", body)
+	}
+	if strings.Contains(body, "/cancel") {
+		t.Errorf("completed row still offers cancel\nbody: %s", body)
+	}
+}
+
+func TestDownload_FailureSurfacesErrorMessage(t *testing.T) {
+	id := submitDownload(t, urlFail, "best")
+	body := awaitStatus(t, id, "failed", 30*time.Second)
+
+	if !strings.Contains(body, "forced failure for testing") {
+		t.Errorf("failed row does not show the yt-dlp stderr\nbody: %s", body)
+	}
+}
+
+func TestDownload_Cancel(t *testing.T) {
+	id := submitDownload(t, urlSlow, "best")
+	awaitStatus(t, id, "downloading", 30*time.Second)
+
+	req, err := http.NewRequest(http.MethodDelete, baseURL()+"/downloads/"+id+"/cancel", nil)
+	if err != nil {
+		t.Fatalf("building cancel request: %v", err)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("DELETE cancel: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("cancel status: got %d, want 204", resp.StatusCode)
+	}
+
+	awaitStatus(t, id, "cancelled", 30*time.Second)
+}
+
+func TestCreateFolder(t *testing.T) {
+	code, body := postForm(t, "/folders", url.Values{"dir": {"history"}})
+	if code != http.StatusOK {
+		t.Fatalf("status: got %d, want 200\nbody: %s", code, body)
+	}
+	if !strings.Contains(body, "history") {
+		t.Errorf("folder list does not include the new folder\nbody: %s", body)
+	}
+}
+
+func TestCreateFolder_TraversalRejected(t *testing.T) {
+	code, _ := postForm(t, "/folders", url.Values{"dir": {"../../etc/passwd"}})
+	if code != http.StatusBadRequest {
+		t.Fatalf("status: got %d, want 400", code)
 	}
 }

@@ -1,14 +1,19 @@
+# Manual testing environment. Real yt-dlp and ffmpeg are installed, so
+# downloads complete for real.
+#
+# YTD_DEV=true makes the server read templates and static files from disk on
+# every request, relative to the process CWD. That is why internal/web is
+# mounted over /app/internal/web and working_dir is /app. Edit a template or a
+# stylesheet and refresh; no rebuild needed.
 services:
   ytd:
     build:
       context: .
-      dockerfile: Dockerfile.dev
+      target: dev
     image: ytd:dev
-    container_name: ytd
+    container_name: ytd-dev
     ports:
       - "8080:8080"
-    # YTD_DEV makes the server parse templates from disk per request, relative
-    # to the process CWD, so the source dir must be mounted at ./internal/web.
     working_dir: /app
     environment:
       - YTD_MEDIA_DIR=/data/media
@@ -16,7 +21,7 @@ services:
       - YTD_DEV=true
     volumes:
       - ./data:/data
-      - ./internal/web/templates:/app/internal/web/templates:ro
+      - ./internal/web:/app/internal/web:ro
       # - ./config.yaml:/app/config.yaml:ro
     healthcheck:
       test: ["CMD", "curl", "-sf", "http://localhost:8080/healthz"]

@@ -17,6 +17,10 @@ type Config struct {
 	MaxConcurrentDL int
 	PollInterval    time.Duration
 	Dev             bool
+
+	// YtDlpBin is the yt-dlp executable to invoke. Overridable so the e2e
+	// suite can point at a deterministic stub instead of the real binary.
+	YtDlpBin string
 }
 
 type yamlConfig struct {
@@ -25,6 +29,7 @@ type yamlConfig struct {
 	Port            string `yaml:"port"`
 	MaxConcurrentDL int    `yaml:"max_concurrent_downloads"`
 	PollInterval    string `yaml:"poll_interval"`
+	YtDlpBin        string `yaml:"ytdlp_bin"`
 }
 
 func defaults() Config {
@@ -34,6 +39,7 @@ func defaults() Config {
 		Port:            "8080",
 		MaxConcurrentDL: 2,
 		PollInterval:    time.Hour,
+		YtDlpBin:        "yt-dlp",
 	}
 }
 
@@ -94,6 +100,9 @@ func loadYAML(path string, cfg *Config) error {
 		}
 		cfg.PollInterval = d
 	}
+	if yc.YtDlpBin != "" {
+		cfg.YtDlpBin = yc.YtDlpBin
+	}
 
 	return nil
 }
@@ -121,6 +130,10 @@ func applyEnv(cfg *Config) error {
 			return fmt.Errorf("invalid YTD_POLL_INTERVAL %q: %w", v, err)
 		}
 		cfg.PollInterval = d
+	}
+
+	if v := os.Getenv("YTD_YTDLP_BIN"); v != "" {
+		cfg.YtDlpBin = v
 	}
 
 	cfg.Dev = os.Getenv("YTD_DEV") == "true"

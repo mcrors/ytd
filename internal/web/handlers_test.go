@@ -67,7 +67,8 @@ func newTestServer(t *testing.T, q web.Queue, database *sql.DB) *httptest.Server
 func newTestServerWithDir(t *testing.T, q web.Queue, database *sql.DB, baseDir string) *httptest.Server {
 	t.Helper()
 	mux := http.NewServeMux()
-	if err := web.RegisterRoutes(mux, q, baseDir, database, false); err != nil {
+	opts := web.Options{BaseDir: baseDir, YtDlpBin: "yt-dlp"}
+	if err := web.RegisterRoutes(mux, q, database, opts); err != nil {
 		t.Fatalf("RegisterRoutes: %v", err)
 	}
 	return httptest.NewServer(mux)

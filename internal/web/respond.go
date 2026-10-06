@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"html/template"
 	"net/http"
-	"os"
 	"strings"
 )
 
@@ -27,8 +26,7 @@ func (s *server) render(w http.ResponseWriter, page string, data any) {
 
 	if s.dev {
 		var err error
-		diskFS := os.DirFS("internal/web")
-		tmpl, err = template.New("").ParseFS(diskFS, "templates/layout.html", "templates/pages/"+page)
+		tmpl, err = template.New("").ParseFS(s.assetFS, "templates/layout.html", "templates/pages/"+page)
 		if err != nil {
 			http.Error(w, "template error: "+err.Error(), http.StatusInternalServerError)
 			return
@@ -53,8 +51,7 @@ func (s *server) renderFragment(w http.ResponseWriter, file string, data any) {
 	var tmpl *template.Template
 
 	if s.dev {
-		diskFS := os.DirFS("internal/web")
-		t, err := template.New("").ParseFS(diskFS, "templates/fragments/"+file)
+		t, err := template.New("").ParseFS(s.assetFS, "templates/fragments/"+file)
 		if err != nil {
 			http.Error(w, "template error: "+err.Error(), http.StatusInternalServerError)
 			return

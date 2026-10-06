@@ -1,19 +1,22 @@
+# Production shape, run locally. Builds the distroless `runtime` target, the
+# same artifact that deploys to k3s.
+#
+# For manual testing use docker-compose.dev.yaml instead. This image has no
+# shell, so there is nothing to poke at inside it.
 services:
   ytd:
     build:
       context: .
-      args:
-        YTDLP_VERSION: "2024.08.06"
-        FFMPEG_VERSION: "6.1.1"
-      # platforms: ["linux/amd64"]  # uncomment if you need to force arch on Apple Silicon
-    image: ytd:dev
+      target: runtime
+      # yt-dlp and ffmpeg versions are pinned by ARG in the Dockerfile, which
+      # is the single source of truth. Override here only to test a bump.
+    image: ytd:latest
     container_name: ytd
     ports:
       - "8080:8080"
     environment:
       - YTD_MEDIA_DIR=/data/media
       - YTD_DB_PATH=/data/ytdlp.db
-      # yt-dlp runtime niceties
       - YTDLP_HOME=/var/cache/yt-dlp
       - TMPDIR=/var/tmp
       - SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
@@ -22,9 +25,8 @@ services:
       - ytd_cache:/var/cache/yt-dlp
       - ytd_tmp:/var/tmp
       # - ./secrets/cookies.txt:/etc/yt/cookies.txt:ro
-      # - ./secrets/.netrc:/etc/yt/.netrc:ro
       # - ./config.yaml:/app/config.yaml:ro
-    # Distroless has no shell or curl — healthcheck is handled by the Makefile e2e-test target
+    # Distroless ships no shell or curl, so there is no command to probe with.
     healthcheck:
       disable: true
     restart: on-failure:3
@@ -32,8 +34,6 @@ services:
     read_only: true
     tmpfs:
       - /run
-    # If your service accepts flags, you can override:
-    # command: ["/usr/local/bin/ytd", "--addr", ":8080"]
 
 volumes:
   ytd_cache:

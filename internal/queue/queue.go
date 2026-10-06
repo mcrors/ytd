@@ -27,21 +27,21 @@ type DownloadJob struct {
 }
 
 type Queue struct {
-	dl      Downloader
-	db      *sql.DB
-	jobs    chan DownloadJob
-	workers int
-	wg      sync.WaitGroup
-	mu      sync.Mutex
+	dl       Downloader
+	db       *sql.DB
+	jobs     chan DownloadJob
+	workers  int
+	wg       sync.WaitGroup
+	mu       sync.Mutex
 	inFlight map[int64]context.CancelFunc
 }
 
 func New(workers int, db *sql.DB, dl Downloader) *Queue {
 	return &Queue{
-		dl:      dl,
-		db:      db,
-		workers: workers,
-		jobs:    make(chan DownloadJob, bufferSize),
+		dl:       dl,
+		db:       db,
+		workers:  workers,
+		jobs:     make(chan DownloadJob, bufferSize),
 		inFlight: make(map[int64]context.CancelFunc),
 	}
 }

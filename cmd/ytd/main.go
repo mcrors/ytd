@@ -34,13 +34,18 @@ func main() {
 		log.Fatalf("db migrate: %v", err)
 	}
 
-	yt := downloader.NewYouTube("yt-dlp", exec.CommandContext, exec.LookPath)
+	yt := downloader.NewYouTube(cfg.YtDlpBin, exec.CommandContext, exec.LookPath)
 
 	q := queue.New(cfg.MaxConcurrentDL, database, yt)
 	q.Start()
 
 	mux := http.NewServeMux()
-	if err := web.RegisterRoutes(mux, q, cfg.MediaDir, database, cfg.Dev); err != nil {
+	opts := web.Options{
+		BaseDir:  cfg.MediaDir,
+		Dev:      cfg.Dev,
+		YtDlpBin: cfg.YtDlpBin,
+	}
+	if err := web.RegisterRoutes(mux, q, database, opts); err != nil {
 		log.Fatalf("web: %v", err)
 	}
 

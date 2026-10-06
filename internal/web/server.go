@@ -8,6 +8,7 @@ import (
 	"html/template"
 	"io/fs"
 	"net/http"
+	"os"
 	"strings"
 
 	"github.com/mcrors/ytd/internal/format"
@@ -29,12 +30,45 @@ type server struct {
 	tmpls     map[string]*template.Template
 	fragTmpls map[string]*template.Template
 	dev       bool
+
+	ytDlpBin string
+
+	// assetFS holds templates/ and static/. It is the embedded FS normally,
+	// and the on-disk source tree in dev mode so edits need no rebuild.
+	assetFS fs.FS
 }
 
-func RegisterRoutes(mux *http.ServeMux, queue Queue, baseDir string, db *sql.DB, dev bool) error {
-	s := &server{queue: queue, baseDir: baseDir, db: db, dev: dev}
+// Options carries the server's configuration. It is built from config.Config
+// in main, which keeps the web package free of a dependency on config.
+type Options struct {
+	// BaseDir is the media root. Downloads and the folder browser are
+	// confined to it.
+	BaseDir string
+	// Dev reloads templates and static files from disk on every request.
+	Dev bool
+	// YtDlpBin is the yt-dlp executable the readiness check probes.
+	YtDlpBin string
+}
 
-	if !dev {
+func RegisterRoutes(mux *http.ServeMux, queue Queue, db *sql.DB, opts Options) error {
+	// In dev mode templates and static files are read from disk per request.
+	// os.DirFS resolves relative to the process CWD, so the server must run
+	// from the repo root. See the `dev` and `dev-up` Makefile targets.
+	assetFS := fs.FS(embeddedFiles)
+	if opts.Dev {
+		assetFS = os.DirFS("internal/web")
+	}
+
+	s := &server{
+		queue:    queue,
+		baseDir:  opts.BaseDir,
+		db:       db,
+		dev:      opts.Dev,
+		ytDlpBin: opts.YtDlpBin,
+		assetFS:  assetFS,
+	}
+
+	if !opts.Dev {
 		tmpls, err := loadTemplates(embeddedFiles)
 		if err != nil {
 			return fmt.Errorf("loading templates: %w", err)
@@ -48,7 +82,7 @@ func RegisterRoutes(mux *http.ServeMux, queue Queue, baseDir string, db *sql.DB,
 		s.fragTmpls = frags
 	}
 
-	staticFS, err := fs.Sub(embeddedFiles, "static")
+	staticFS, err := fs.Sub(s.assetFS, "static")
 	if err != nil {
 		return fmt.Errorf("static sub-fs: %w", err)
 	}
@@ -92,4 +126,3 @@ func loadTemplates(fsys fs.FS) (map[string]*template.Template, error) {
 func loadFragments(fsys fs.FS) (map[string]*template.Template, error) {
 	return loadHTMLFiles(fsys, "templates/fragments/*.html")
 }
-

@@ -185,7 +185,7 @@ func (s *server) readyzHandler(w http.ResponseWriter, r *http.Request) {
 		checks["db"] = err.Error()
 		readyErr = errors.New("db unavailable")
 	}
-	if err := checkYtDlp(r.Context(), "yt-dlp", 2*time.Second); err != nil {
+	if err := checkYtDlp(r.Context(), s.ytDlpBin, 2*time.Second); err != nil {
 		checks["yt-dlp"] = err.Error()
 		readyErr = errors.New("yt-dlp unavailable")
 	}
