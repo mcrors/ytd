@@ -14,6 +14,10 @@
 #   a URL containing "stub-slow"  pauses between progress lines, so a test
 #                                 has time to cancel the download
 #
+# Progress separators mirror the real binary: carriage returns by default,
+# newlines only when --newline is passed. Keeping that faithful means the stub
+# cannot hide a regression where the caller stops passing --newline.
+#
 # Keep this POSIX sh. The dev image has no bash.
 
 set -eu
@@ -23,6 +27,12 @@ case " $* " in
     echo "2025.08.11 (stub)"
     exit 0
     ;;
+esac
+
+# Real yt-dlp overwrites one terminal line with \r unless told otherwise.
+newline_mode=0
+case " $* " in
+  *" --newline "*) newline_mode=1 ;;
 esac
 
 # Walk the args once, picking out what we need.
@@ -64,11 +74,16 @@ out_file=$(printf '%s' "$out_template" | sed 's/%(ext)s/mp4/; s/%(title)s/Stub V
 mkdir -p "$(dirname "$out_file")"
 
 for pct in 0.0 12.5 37.1 68.9 94.2 100.0; do
-  echo "[download]  ${pct}% of 10.00MiB at 5.00MiB/s ETA 00:01"
+  if [ "$newline_mode" -eq 1 ]; then
+    printf '[download]  %s%% of 10.00MiB at 5.00MiB/s ETA 00:01\n' "$pct"
+  else
+    printf '[download]  %s%% of 10.00MiB at 5.00MiB/s ETA 00:01\r' "$pct"
+  fi
   case "$url" in
     *stub-slow*) sleep 2 ;;
   esac
 done
+[ "$newline_mode" -eq 1 ] || printf '\n'
 
 printf 'stub video payload\n' > "$out_file"
 echo "[download] 100% of 10.00MiB in 00:02"

@@ -66,7 +66,12 @@ func (y *youTube) Download(ctx context.Context, url, targetDir, newName string, 
 		outTpl = newName + ".%(ext)s"
 	}
 
-	args := append(formatArgs, "-o", filepath.Join(targetDir, outTpl), url)
+	// --newline makes yt-dlp separate progress updates with newlines. By
+	// default it separates them with carriage returns so each overwrites the
+	// last in a terminal, which the bufio.Scanner below does not split on: the
+	// whole run would arrive as one token once the download had finished, and
+	// only the first percentage in it would ever be reported.
+	args := append(formatArgs, "--newline", "-o", filepath.Join(targetDir, outTpl), url)
 	cmd := y.cmd(ctx, y.bin, args...)
 
 	stdout, err := cmd.StdoutPipe()
