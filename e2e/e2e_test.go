@@ -26,8 +26,8 @@ func TestHealthz(t *testing.T) {
 	}
 }
 
-// The yt-dlp check probes YTD_YTDLP_BIN, which the test compose file points at
-// the stub. The stub answers --version, so readiness must be green.
+// The yt-dlp check shells out to the real binary, so a green readiness probe
+// also proves the image actually ships a working one.
 func TestReadyz(t *testing.T) {
 	code, body := get(t, "/readyz")
 	if code != http.StatusOK {
@@ -59,20 +59,26 @@ func TestSubmitDownload_RequiresURL(t *testing.T) {
 }
 
 // The title is fetched synchronously on submit, so it must already be in the
-// first fragment the browser receives.
+// first fragment the browser receives. Proving that against the real binary
+// also covers the --print invocation and the 3s server write timeout, since a
+// slow extraction here would surface as a failed request.
 func TestSubmitDownload_ReturnsRowWithTitle(t *testing.T) {
-	id := submitDownload(t, urlOK, "best")
+	id := submitDownload(t, fixtureOK, "best", "submit-title", "")
 	_, body := get(t, "/downloads/"+id+"/status")
-	if !strings.Contains(body, stubTitle) {
-		t.Errorf("fragment does not contain the fetched title %q\nbody: %s", stubTitle, body)
+	if !strings.Contains(body, fixtureTitle) {
+		t.Errorf("fragment does not contain the fetched title %q\nbody: %s", fixtureTitle, body)
 	}
 }
 
+// The full path: real yt-dlp invoked with the args the code builds, downloading
+// over HTTP into a directory created for the job, with the row settling on
+// completed and dropping its polling and cancel affordances.
 func TestDownload_Completes(t *testing.T) {
-	id := submitDownload(t, urlOK, "best")
-	body := awaitStatus(t, id, "completed", 30*time.Second)
+	id := submitDownload(t, fixtureOK, "best", "completes", "clip")
+	body := awaitStatus(t, id, "completed", 60*time.Second)
 
-	// A completed row stops polling and drops the cancel button.
+	requireFile(t, "completes/clip.mp4")
+
 	if strings.Contains(body, "hx-trigger") {
 		t.Errorf("completed row still polls\nbody: %s", body)
 	}
@@ -81,18 +87,47 @@ func TestDownload_Completes(t *testing.T) {
 	}
 }
 
-func TestDownload_FailureSurfacesErrorMessage(t *testing.T) {
-	id := submitDownload(t, urlFail, "best")
-	body := awaitStatus(t, id, "failed", 30*time.Second)
+// The audio preset adds --extract-audio --audio-format mp3, which makes yt-dlp
+// hand the file to ffmpeg. Nothing else in the suite exercises ffmpeg.
+func TestDownload_AudioPresetProducesMP3(t *testing.T) {
+	id := submitDownload(t, fixtureOK, "audio", "audio-preset", "track")
+	awaitStatus(t, id, "completed", 60*time.Second)
 
-	if !strings.Contains(body, "forced failure for testing") {
-		t.Errorf("failed row does not show the yt-dlp stderr\nbody: %s", body)
+	requireFile(t, "audio-preset/track.mp3")
+}
+
+// A download into a folder the user just created must land inside it. Folder
+// creation and download target resolution both go through pathutil.SafeJoin,
+// so this covers the two of them meeting.
+func TestDownload_LandsInCreatedFolder(t *testing.T) {
+	code, body := postForm(t, "/folders", url.Values{"dir": {"created-first"}})
+	if code != http.StatusOK {
+		t.Fatalf("POST /folders: status %d, want 200\nbody: %s", code, body)
+	}
+
+	id := submitDownload(t, fixtureOK, "best", "created-first", "inside")
+	awaitStatus(t, id, "completed", 60*time.Second)
+
+	requireFile(t, "created-first/inside.mp4")
+}
+
+// A 404 from the fixture server makes real yt-dlp exit non-zero, and its
+// stderr has to reach the row so the user can see why. Asserting on yt-dlp's
+// own wording is deliberate: that string is what production renders.
+func TestDownload_FailureSurfacesErrorMessage(t *testing.T) {
+	id := submitDownload(t, fixtureMissing, "best", "failure", "")
+	body := awaitStatus(t, id, "failed", 60*time.Second)
+
+	if !strings.Contains(body, "404") {
+		t.Errorf("failed row does not show yt-dlp's error\nbody: %s", body)
 	}
 }
 
+// Cancelling kills the yt-dlp subprocess mid-transfer. The fixture server
+// trickles bytes for this route so there is a window to act in.
 func TestDownload_Cancel(t *testing.T) {
-	id := submitDownload(t, urlSlow, "best")
-	awaitStatus(t, id, "downloading", 30*time.Second)
+	id := submitDownload(t, fixtureSlow, "best", "cancel", "partial")
+	awaitStatus(t, id, "downloading", 60*time.Second)
 
 	req, err := http.NewRequest(http.MethodDelete, baseURL()+"/downloads/"+id+"/cancel", nil)
 	if err != nil {
@@ -107,7 +142,14 @@ func TestDownload_Cancel(t *testing.T) {
 		t.Fatalf("cancel status: got %d, want 204", resp.StatusCode)
 	}
 
-	awaitStatus(t, id, "cancelled", 30*time.Second)
+	awaitStatus(t, id, "cancelled", 60*time.Second)
+
+	// Cancellation must also clean up the partial file yt-dlp left behind.
+	// internal/queue has unit tests for the cleanup itself; this checks it is
+	// actually wired into the cancel path.
+	if leftovers := globPartFiles(t, "cancel"); len(leftovers) > 0 {
+		t.Errorf("cancelled download left partial files behind: %v", leftovers)
+	}
 }
 
 func TestCreateFolder(t *testing.T) {

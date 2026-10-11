@@ -12,3 +12,10 @@ DaisyUI toast notifications for download completion, failure, and cancellation. 
 - [ ] Success toast on download completion
 - [ ] Error toast on download failure (with short error summary)
 - [ ] Info toast on cancellation
+
+## Comments
+
+The container exists: `layout.html:28` has
+`<div id="toast-container" class="toast toast-end toast-bottom z-50">`.
+Nothing else is wired. No handler sets `HX-Trigger` and there is no event
+listener, so the first criterion is met and the rest are not.

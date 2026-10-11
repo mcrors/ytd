@@ -1,5 +1,6 @@
 {{ define "download-row" }}
 <div id="download-{{ .ID }}"
+  data-status="{{ .Status }}"
   {{ if or (eq .Status "queued") (eq .Status "downloading") }}
   hx-get="/downloads/{{ .ID }}/status"
   hx-trigger="every 2s"

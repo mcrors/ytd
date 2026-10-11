@@ -1,10 +1,18 @@
 # E2E harness: the app under test plus a test runner that waits for it.
 #
-# The app runs the `dev` image, the same one `make dev-up` builds, so a bug
-# seen during manual testing reproduces here. yt-dlp is replaced by a stub
-# (e2e/testdata/yt-dlp-stub) so downloads are deterministic and need no
-# network. The stub is mounted rather than baked in, so editing its behaviour
-# does not trigger an image rebuild.
+# The app runs the `dev` image, the same one `make dev-up` builds, so a bug seen
+# during manual testing reproduces here. It uses the REAL yt-dlp and ffmpeg
+# binaries, which is the point: nothing else checks that the arguments the code
+# builds are ones yt-dlp still accepts, or that the ffmpeg audio path works.
+#
+# Determinism comes from the target rather than from faking the binary. The test
+# runner serves a committed media fixture over HTTP on port 8099 and the app
+# downloads from it, so the suite needs no network access. The runner controls
+# transfer speed and can return 404, which is how the cancellation and failure
+# cases are driven. There is no yt-dlp stub.
+#
+# The data volume is mounted into the runner read-only so tests can assert that
+# files landed where they were asked to go.
 #
 # YTD_DEV is deliberately unset: the test image mounts no source, so templates
 # must come from the embedded FS.
@@ -17,10 +25,8 @@ services:
     environment:
       - YTD_MEDIA_DIR=/data/media
       - YTD_DB_PATH=/data/ytdlp.db
-      - YTD_YTDLP_BIN=/usr/local/bin/yt-dlp-stub
     volumes:
       - ytd_test_data:/data
-      - ./e2e/testdata/yt-dlp-stub:/usr/local/bin/yt-dlp-stub:ro
     healthcheck:
       test: ["CMD", "curl", "-sf", "http://localhost:8080/healthz"]
       interval: 2s
@@ -34,6 +40,12 @@ services:
       target: e2e
     environment:
       - YTD_BASE_URL=http://ytd:8080
+      # How the APP reaches this container's fixture server. Resolved by
+      # Compose DNS in the app's network namespace, hence the service name.
+      - YTD_FIXTURE_BASE=http://test:8099
+      - YTD_TEST_MEDIA_DIR=/data/media
+    volumes:
+      - ytd_test_data:/data:ro
     depends_on:
       ytd:
         condition: service_healthy

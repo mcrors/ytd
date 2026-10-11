@@ -25,3 +25,15 @@
    Any orchestrator-level readiness gate on the prod image needs either a
    `ytd healthcheck` subcommand on the Go binary or a polling client. k3s probes
    use HTTP, so this only bites compose.
+
+9. `make unit-test` and `make integration-test` differ only by `-short`, and
+   exactly one test is gated by `testing.Short()`
+   (`TestGetChannel_Integration`). So `integration-test` runs all 30 tests to
+   reach one, and the default `go test ./...` hits the network. Issue 29
+   removes the gate and the target. Until then the two targets are
+   misleading: neither name describes what it runs.
+10. The 1080p preset is not covered end to end anywhere.
+    `best[height<=1080]` needs yt-dlp to report a video height, which the
+    generic extractor does not do for the e2e fixture, so only a real video
+    can exercise it. `TestFormatArgs` covers the flag string. Tracked in
+    issue 29.
