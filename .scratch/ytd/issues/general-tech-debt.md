@@ -37,3 +37,13 @@
     generic extractor does not do for the e2e fixture, so only a real video
     can exercise it. `TestFormatArgs` covers the flag string. Tracked in
     issue 29.
+
+11. Nothing covers progress end to end. The e2e suite only waits for terminal
+    states; `grep progress e2e/*.go` returns nothing. `ParseProgress` is
+    covered by unit tests against canned strings, so a change in yt-dlp's
+    output format would pass every test and still leave the UI showing a bar
+    stuck at 0%. This is the exact gap that let issue 27 (the `\r` vs `\n`
+    bug) ship green. An assertion that progress goes above 0 and below 100
+    mid-download would close it; the fixture server can already throttle the
+    transfer, which is what makes such an assertion possible.
+

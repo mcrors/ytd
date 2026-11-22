@@ -19,6 +19,11 @@ Self-hosted YouTube homelab downloader. Go + HTMX + SQLite + yt-dlp. Single user
 - **Synthetic yt-dlp behaviour lives in unit tests** — odd exit codes and malformed output belong with the `fakeCmd` pattern in `internal/downloader`, which is faster and more precise than a container.
 - **Download rows carry `data-status`** — tests key off the status attribute rather than scraping rendered prose or CSS class names.
 - **E2E runs against the dev image** — the same image `make dev-up` builds, so a bug found by hand reproduces in a test. The distroless image is untested for now; see tech-debt items 7 and 8.
+- **Downloads stay WebM** — the `best` and `1080p` presets select
+  `bestvideo+bestaudio` and name no container, so YouTube's VP9 + Opus streams
+  merge into WebM rather than MP4. Plex plays it, so no remux or MP4-native
+  selector is worth the quality loss or the extra pass. See issue 34, closed
+  `wontfix`.
 - **Three standalone compose files, no override chaining** — Compose appends rather than replaces volume lists, so an override would silently inherit the base file's `./data:/data` bind into the test harness.
 
 ## Phases
@@ -29,3 +34,14 @@ Self-hosted YouTube homelab downloader. Go + HTMX + SQLite + yt-dlp. Single user
 4. Subscriptions (17–20)
 5. Library browser (21–22)
 6. Deployment (23)
+
+Outside the phase sequence:
+
+- Hardening: 24 (HTMX error responses, pairs with 16), 25 (structured logging),
+  29 (YouTube canary), 30 (orphaned rows on restart), 33 (input validation,
+  pairs with 24)
+- Parked (`maybe`): 31 (service layer), 32 (channel extraction). Open questions
+  Rory has deliberately not thought through. Leave them alone.
+
+`TODO.md` was deleted on 2026-11-22. Its unfinished items either had a ticket
+already (logging → 25) or became 31, 32 and 33. README points here now.
