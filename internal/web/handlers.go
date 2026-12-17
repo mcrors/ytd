@@ -68,13 +68,16 @@ func (s *server) submitHandler(w http.ResponseWriter, r *http.Request) {
 		f = format.FormatBest
 	}
 
-	title, err := s.queue.GetTitle(r.Context(), rawURL)
-	if err != nil {
-		log.Printf("web: GetTitle: %v", err)
+	// The title is a placeholder until the queue worker fetches the real one.
+	// Fetching it here would start yt-dlp inside the request, which takes
+	// longer than the server's WriteTimeout allows.
+	newName := r.FormValue("newName")
+	title := newName
+	if title == "" {
 		title = rawURL
 	}
 
-	id, err := s.queue.Enqueue(r.Context(), rawURL, absDir, r.FormValue("newName"), f, title)
+	id, err := s.queue.Enqueue(r.Context(), rawURL, absDir, newName, f, title)
 	if err != nil {
 		respondError(w, http.StatusInternalServerError, "enqueue failed: "+err.Error())
 		return

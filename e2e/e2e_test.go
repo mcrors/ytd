@@ -58,15 +58,16 @@ func TestSubmitDownload_RequiresURL(t *testing.T) {
 	}
 }
 
-// The title is fetched synchronously on submit, so it must already be in the
-// first fragment the browser receives. Proving that against the real binary
-// also covers the --print invocation and the 3s server write timeout, since a
-// slow extraction here would surface as a failed request.
-func TestSubmitDownload_ReturnsRowWithTitle(t *testing.T) {
+// The queue worker fetches the title before it starts the download (ticket
+// 35), so by the time the row completes it carries the real title in place of
+// the URL placeholder. This proves the real binary's title extraction end to
+// end. It does not prove the submit stays under the 3s write timeout: the
+// fixture server is local, so extraction here is faster than against YouTube.
+func TestSubmitDownload_WorkerFillsInTitle(t *testing.T) {
 	id := submitDownload(t, fixtureOK, "best", "submit-title", "")
-	_, body := get(t, "/downloads/"+id+"/status")
+	body := awaitStatus(t, id, "completed", 60*time.Second)
 	if !strings.Contains(body, fixtureTitle) {
-		t.Errorf("fragment does not contain the fetched title %q\nbody: %s", fixtureTitle, body)
+		t.Errorf("completed row does not contain the fetched title %q\nbody: %s", fixtureTitle, body)
 	}
 }
 

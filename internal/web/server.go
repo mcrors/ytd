@@ -18,7 +18,6 @@ import (
 var embeddedFiles embed.FS
 
 type Queue interface {
-	GetTitle(ctx context.Context, url string) (string, error)
 	Enqueue(ctx context.Context, url, targetDir, newName string, format format.Format, title string) (int64, error)
 	Cancel(id int64)
 }

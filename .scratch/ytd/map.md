@@ -8,7 +8,7 @@ Self-hosted YouTube homelab downloader. Go + HTMX + SQLite + yt-dlp. Single user
 - **In-memory download queue** — channel-based worker pool, not persisted. Cleared on restart; user resubmits if needed.
 - **2s HTMX polling for progress** — no SSE. Simple, debuggable, sufficient for a homelab tool.
 - **3 curated download format presets** — Best quality, 1080p, Audio only (MP3). No raw yt-dlp format strings exposed.
-- **Title pre-fetched before queuing** — `yt-dlp --get-title` called on submission so queue and history always show a readable title.
+- **Title fetched by the queue worker** — the submit handler stores a placeholder (the user's `newName`, or the URL) and the worker fetches the real title before downloading. Fetching on submission outlasted the 3s `WriteTimeout`. See issue 35.
 - **Cancellation cleans up .part files** — subprocess killed via context; partial files deleted from target dir.
 - **Subscriptions: date cutoff + archive file** — `--dateafter <created_at>` prevents historical backfill; `--download-archive` prevents re-download within the window. See ADR-0002.
 - **Single global POLL_INTERVAL** — no per-subscription intervals.

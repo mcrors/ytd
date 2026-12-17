@@ -20,16 +20,8 @@ import (
 // --- Test doubles ---
 
 type mockQueue struct {
-	getTitle  func(context.Context, string) (string, error)
 	enqueue   func(context.Context, string, string, string, format.Format, string) (int64, error)
 	cancelled []int64
-}
-
-func (m *mockQueue) GetTitle(ctx context.Context, u string) (string, error) {
-	if m.getTitle != nil {
-		return m.getTitle(ctx, u)
-	}
-	return "Test Video", nil
 }
 
 func (m *mockQueue) Enqueue(ctx context.Context, u, targetDir, newName string, f format.Format, title string) (int64, error) {
@@ -103,7 +95,6 @@ func TestSubmitHandler(t *testing.T) {
 	database := newTestDB(t)
 
 	q := &mockQueue{
-		getTitle: func(_ context.Context, _ string) (string, error) { return "My Cool Video", nil },
 		enqueue: func(_ context.Context, u, targetDir, _ string, f format.Format, title string) (int64, error) {
 			res, err := database.Exec(
 				`INSERT INTO downloads (url, target_dir, format, status, title) VALUES (?, ?, ?, 'queued', ?)`,
@@ -129,11 +120,63 @@ func TestSubmitHandler(t *testing.T) {
 		t.Errorf("status = %d, want 200", resp.StatusCode)
 	}
 	body := readBody(t, resp)
-	if !strings.Contains(body, "My Cool Video") {
-		t.Errorf("body should contain video title, got: %s", body)
+	if !strings.Contains(body, "https://example.com/video") {
+		t.Errorf("body should contain the placeholder title, got: %s", body)
 	}
 	if !strings.Contains(body, "queued") {
 		t.Errorf("body should contain status 'queued', got: %s", body)
+	}
+}
+
+// The submit handler must not fetch the title: yt-dlp takes several seconds to
+// start, which outlasts the server's 3s WriteTimeout (see ticket 35). It
+// enqueues a placeholder title instead, and the queue worker fetches the real one.
+func TestSubmitHandler_EnqueuesPlaceholderTitle(t *testing.T) {
+	tests := []struct {
+		name      string
+		newName   string
+		wantTitle string
+	}{
+		{name: "no new name uses the URL", newName: "", wantTitle: "https://example.com/video"},
+		{name: "new name is used as the title", newName: "My Name", wantTitle: "My Name"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			database := newTestDB(t)
+
+			var gotTitle string
+			q := &mockQueue{
+				enqueue: func(_ context.Context, u, targetDir, _ string, f format.Format, title string) (int64, error) {
+					gotTitle = title
+					res, err := database.Exec(
+						`INSERT INTO downloads (url, target_dir, format, status, title) VALUES (?, ?, ?, 'queued', ?)`,
+						u, targetDir, string(f), title,
+					)
+					if err != nil {
+						return 0, err
+					}
+					return res.LastInsertId()
+				},
+			}
+
+			srv := newTestServer(t, q, database)
+			defer srv.Close()
+
+			form := url.Values{"url": {"https://example.com/video"}, "format": {"best"}, "newName": {tt.newName}}
+			resp, err := srv.Client().Post(srv.URL+"/downloads", "application/x-www-form-urlencoded", strings.NewReader(form.Encode()))
+			if err != nil {
+				t.Fatalf("POST /downloads: %v", err)
+			}
+			resp.Body.Close()
+
+			if resp.StatusCode != http.StatusOK {
+				t.Errorf("status = %d, want 200", resp.StatusCode)
+			}
+			if gotTitle != tt.wantTitle {
+				t.Errorf("enqueued title = %q, want %q", gotTitle, tt.wantTitle)
+			}
+		})
 	}
 }
 

@@ -70,12 +70,6 @@ func (q *Queue) Shutdown() {
 	q.wg.Wait()
 }
 
-// GetTitle fetches the video title from the underlying downloader.
-// Call this before Enqueue so the title can be stored with the job.
-func (q *Queue) GetTitle(ctx context.Context, url string) (string, error) {
-	return q.dl.GetTitle(ctx, url)
-}
-
 // Enqueue persists the job to SQLite and submits it to the worker pool.
 // Returns the assigned download ID.
 func (q *Queue) Enqueue(ctx context.Context, url, targetDir, newName string, format format.Format, title string) (int64, error) {
@@ -101,6 +95,19 @@ func (q *Queue) worker() {
 	}
 }
 
+func (q *Queue) fetchTitle(ctx context.Context, job DownloadJob) {
+	title, err := q.dl.GetTitle(ctx, job.URL)
+	if err != nil {
+		log.Printf("queue: download %d: fetching title: %v", job.ID, err)
+		return
+	}
+	if _, err := q.db.Exec(`
+		UPDATE downloads SET title=?, updated_at=CURRENT_TIMESTAMP WHERE id=?
+	`, title, job.ID); err != nil {
+		log.Printf("queue: download %d: storing title: %v", job.ID, err)
+	}
+}
+
 func (q *Queue) process(job DownloadJob) {
 	ctx, cancel := context.WithCancel(context.Background())
 	q.mu.Lock()
@@ -117,6 +124,13 @@ func (q *Queue) process(job DownloadJob) {
 		UPDATE downloads SET status='downloading', updated_at=CURRENT_TIMESTAMP WHERE id=?
 	`, job.ID); err != nil {
 		log.Printf("queue: failed to update status for download %d: %v", job.ID, err)
+	}
+
+	// The enqueued title is a placeholder. A user-chosen name stays as the
+	// title. Otherwise fetch the real one here, off the request path; on
+	// failure the URL placeholder stays and the download goes ahead.
+	if job.NewName == "" {
+		q.fetchTitle(ctx, job)
 	}
 
 	err := q.dl.Download(ctx, job.URL, job.TargetDir, job.NewName, job.Format, func(pct int) {

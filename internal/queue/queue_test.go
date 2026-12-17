@@ -149,32 +149,85 @@ func TestQueue_BoundedConcurrency(t *testing.T) {
 	}
 }
 
-func TestQueue_TitleStoredOnEnqueue(t *testing.T) {
-	database := newTestDB(t)
-	dl := &funcDownloader{
-		download: func(_ context.Context, _, _, _ string, _ format.Format, _ func(int)) error { return nil },
-		getTitle: func(_ context.Context, _ string) (string, error) { return "My Cool Video", nil },
-	}
-	q := queue.New(1, database, dl)
-	q.Start()
+// The worker owns the title fetch (ticket 35). Enqueue stores a placeholder:
+// the user's newName if given, otherwise the URL. The worker replaces the
+// placeholder with the real title only when there is no newName, and keeps it
+// when the fetch fails.
+func TestQueue_WorkerFetchesTitle(t *testing.T) {
+	const videoURL = "https://example.com/video"
 
-	title, err := q.GetTitle(context.Background(), "https://example.com/video")
-	if err != nil {
-		t.Fatalf("GetTitle: %v", err)
+	tests := []struct {
+		name          string
+		newName       string
+		placeholder   string
+		titleErr      error
+		wantTitle     string
+		wantStatus    string
+		wantTitleCall int
+	}{
+		{
+			name:          "no new name fetches the real title",
+			placeholder:   videoURL,
+			wantTitle:     "Real Title",
+			wantStatus:    "completed",
+			wantTitleCall: 1,
+		},
+		{
+			name:          "new name skips the fetch",
+			newName:       "My Name",
+			placeholder:   "My Name",
+			wantTitle:     "My Name",
+			wantStatus:    "completed",
+			wantTitleCall: 0,
+		},
+		{
+			name:          "failed fetch keeps the URL and still downloads",
+			placeholder:   videoURL,
+			titleErr:      errors.New("yt-dlp exploded"),
+			wantTitle:     videoURL,
+			wantStatus:    "completed",
+			wantTitleCall: 1,
+		},
 	}
 
-	id, err := q.Enqueue(context.Background(), "https://example.com/video", "/tmp/media", "", format.FormatBest, title)
-	if err != nil {
-		t.Fatalf("Enqueue: %v", err)
-	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			database := newTestDB(t)
 
-	q.Shutdown()
+			titleCalls := 0
+			dl := okDownloader()
+			dl.getTitle = func(_ context.Context, _ string) (string, error) {
+				titleCalls++
+				if tt.titleErr != nil {
+					return "", tt.titleErr
+				}
+				return "Real Title", nil
+			}
 
-	var stored string
-	if err := database.QueryRow(`SELECT title FROM downloads WHERE id=?`, id).Scan(&stored); err != nil {
-		t.Fatalf("querying title: %v", err)
-	}
-	if stored != "My Cool Video" {
-		t.Errorf("title = %q, want %q", stored, "My Cool Video")
+			q := queue.New(1, database, dl)
+			q.Start()
+
+			id, err := q.Enqueue(context.Background(), videoURL, t.TempDir(), tt.newName, format.FormatBest, tt.placeholder)
+			if err != nil {
+				t.Fatalf("Enqueue: %v", err)
+			}
+
+			// Shutdown waits for the worker, so the job has finished below.
+			q.Shutdown()
+
+			var stored string
+			if err := database.QueryRow(`SELECT title FROM downloads WHERE id=?`, id).Scan(&stored); err != nil {
+				t.Fatalf("querying title: %v", err)
+			}
+			if stored != tt.wantTitle {
+				t.Errorf("title = %q, want %q", stored, tt.wantTitle)
+			}
+			if titleCalls != tt.wantTitleCall {
+				t.Errorf("GetTitle called %d times, want %d", titleCalls, tt.wantTitleCall)
+			}
+			if status, _ := jobStatus(t, database, id); status != tt.wantStatus {
+				t.Errorf("status = %q, want %q", status, tt.wantStatus)
+			}
+		})
 	}
 }
